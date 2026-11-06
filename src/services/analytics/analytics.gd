@@ -35,6 +35,8 @@ const ACCOUNT_LEVEL_UP := "account_level_up"
 const META_UPGRADE_PURCHASED := "meta_upgrade_purchased"
 const MASTERY_RANK_UP := "mastery_rank_up"
 const ITEM_UNLOCKED := "item_unlocked"
+## A challenge weapon traded for one the player owns. Props: kind, from, to.
+const CHALLENGE_SWAP := "challenge_swap"
 const SESSION_START := "session_start"
 const SESSION_END := "session_end"
 const TUTORIAL_STEP := "tutorial_step"
