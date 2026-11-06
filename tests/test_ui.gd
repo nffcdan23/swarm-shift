@@ -1425,3 +1425,83 @@ func test_every_menu_screen_fits_the_screen() -> void:
 		check(right <= 720.5, "%s: nothing past the right edge (%.0f of 720, widest: %s)" % [id, right, worst])
 	host.remove_child(phone)
 	phone.free()
+
+
+## The rightmost edge of anything visible under `root`, and what it is.
+func _right_edge(root: Node) -> Array:
+	var right := 0.0
+	var worst := ""
+	for node in root.find_children("*", "Control", true, false):
+		var control := node as Control
+		if not control.is_visible_in_tree() or control.size.x <= 0.0:
+			continue
+		if control.get_global_rect().end.x > right:
+			right = control.get_global_rect().end.x
+			worst = "%s '%s'" % [control.get_class(), (control as Label).text if control is Label else control.name]
+	return [right, worst]
+
+
+func test_the_lobby_stays_put_after_clearing_a_challenge() -> void:
+	fresh_profile()
+	_rich_profile()
+	app.save.section("sectors")["highest_cleared"] = 14
+	var phone := SubViewport.new()
+	phone.size = Vector2i(720, 1560)
+	host.add_child(phone)
+	var shell := MenuShell.new()
+	phone.add_child(shell)
+	await _frames(2)
+	var home := shell.screen("home") as HomeScreen
+	home._mode.select(HomeScreen.VIEW_CHALLENGES)
+	home._on_mode_changed(HomeScreen.VIEW_CHALLENGES)
+	for kind: String in [ChallengeService.WEEKLY, ChallengeService.DAILY]:
+		app.challenges.select(kind)
+		var c := app.challenges.challenge(kind)
+		# A hard-won clear: the reward collected and a best result to show.
+		app.challenges.record({"challenge_kind": kind, "challenge_id": str(c.id), "cleared": true, "kills": 123456, "time": 1199.0, "tier": int(c.tier)})
+		home.refresh()
+		await _frames(3)
+		check(_has_text(home, "REWARD COLLECTED"), "%s: the card shows the clear" % kind)
+		check(_has_text(home, "BEST: CLEARED"), "%s: and the best result" % kind)
+		var edge := _right_edge(shell)
+		check(float(edge[0]) <= 720.5, "%s: nothing past the right edge after a clear (%.0f of 720, widest: %s)" % [kind, float(edge[0]), str(edge[1])])
+	host.remove_child(phone)
+	phone.free()
+
+
+func test_the_challenge_card_offers_a_weapon_swap() -> void:
+	fresh_profile()
+	_rich_profile()
+	app.save.section("sectors")["highest_cleared"] = 12
+	for weapon_id: String in app.data.weapon_defs():
+		app.arsenal.grant(ArsenalService.WEAPONS, weapon_id, "test")
+	var phone := SubViewport.new()
+	phone.size = Vector2i(720, 1560)
+	host.add_child(phone)
+	var shell := MenuShell.new()
+	phone.add_child(shell)
+	await _frames(2)
+	var home := shell.screen("home") as HomeScreen
+	check(not home._swap.is_visible_in_tree(), "no swap button outside the challenges view")
+	home._mode.select(HomeScreen.VIEW_CHALLENGES)
+	home._on_mode_changed(HomeScreen.VIEW_CHALLENGES)
+	await _frames(2)
+	check(home._swap.is_visible_in_tree(), "the challenge card has a SWAP WEAPON button")
+	home._open_swap()
+	await _frames(3)
+	var modal := shell.find_children("*", "ChallengeSwapModal", true, false)
+	check_eq(modal.size(), 1, "it opens the swap dialog")
+	var kind := app.challenges.selected_kind()
+	var set_weapons: Array = app.challenges.challenge(kind).weapons
+	var pick := app.challenges.swap_options(kind, 0)[0]
+	(modal[0] as ChallengeSwapModal)._pick(pick)
+	await _frames(12)
+	var name := GameData.text(app.data.weapon(pick), "name").to_upper()
+	check(_has_text(home, name), "the card now names the swapped-in weapon (%s)" % name)
+	check(_has_text(home, "SWAPPED"), "and says it is swapped")
+	check(not (app.challenges.challenge(kind).weapons as Array).has(set_weapons[0]), "the replaced weapon is out")
+	var edge := _right_edge(shell)
+	check(float(edge[0]) <= 720.5, "the swapped card fits the screen (%.0f of 720, widest: %s)" % [float(edge[0]), str(edge[1])])
+	check(home._play.get_global_rect().end.y <= shell.nav.get_global_rect().position.y + 1.0, "PLAY stays clear of the bottom bar")
+	host.remove_child(phone)
+	phone.free()

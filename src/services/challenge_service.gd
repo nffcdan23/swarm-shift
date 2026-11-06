@@ -16,6 +16,12 @@ extends RefCounted
 ## that mark pauses challenges - no play, no rewards - until real time catches
 ## up. So winding the clock forward and back costs the player the days they
 ## skipped. Works offline: nothing here needs a network.
+##
+## Weapon swap. A loadout can be a poor match for the rules it is drawn with,
+## so the player may trade one of a challenge's weapons for one they own (see
+## `swap()`), once per challenge: swapping again replaces the earlier swap, and
+## `unswap()` puts the set loadout back. The reward is unchanged. A support
+## weapon (the Prism Lance) cannot become the weapon the run starts with.
 
 signal changed
 
@@ -159,11 +165,20 @@ func challenge(kind: String, index: int = -999999) -> Dictionary:
 	if weapons.is_empty():
 		weapons.append("pulse")
 	var id := period_id(kind, index)
+	var loadout_name := GameData.text(loadout, "name", "PULSE ONLY")
+	var set_weapons := weapons.duplicate()
+	var swap := _swap_for(id, set_weapons)
+	if not swap.is_empty():
+		weapons[int(swap.slot)] = str(swap.weapon)
+		var weapon_names: PackedStringArray = []
+		for weapon_id in weapons:
+			weapon_names.append(GameData.text(_app.data.weapon(weapon_id), "name", weapon_id).to_upper())
+		loadout_name = " AND ".join(weapon_names) if weapon_names.size() > 1 else weapon_names[0] + " ONLY"
 	var reward_scale := float(_app.campaign.scaling(float(tier)).reward)
 	return {
 		"kind": kind, "id": id, "index": index, "name": GameData.text(cfg, "name", kind.to_upper()),
 		"tier": tier, "threat": threat, "seed": (h % 2147483646) + 1,
-		"loadout": GameData.text(loadout, "name", "PULSE ONLY"), "weapons": weapons,
+		"loadout": loadout_name, "weapons": weapons, "set_weapons": set_weapons, "swapped": not swap.is_empty(),
 		"rules": rules, "rule_names": names, "rule_descs": descs, "mutators": mutators, "mods": mods,
 		"reward": {"credits": int(round(GameData.num(cfg, "credits", 400.0) * reward_scale)), "crystals": GameData.integer(cfg, "crystals", 5)},
 		"claimed": is_claimed(id), "best": best(id), "leaderboard": GameData.text(cfg, "leaderboard"),
@@ -188,6 +203,70 @@ func open_count() -> int:
 		if not is_claimed(period_id(kind, period_index(kind))):
 			n += 1
 	return n
+
+
+# ------------------------------------------------------------- weapon swap
+
+## The stored swap for challenge `id`, if it still fits its set loadout
+## (`weapons`): {"slot", "weapon"}, or empty.
+func _swap_for(id: String, weapons: Array[String]) -> Dictionary:
+	var entry: Dictionary = (_state().get("swaps", {}) as Dictionary).get(id, {})
+	if entry.is_empty():
+		return {}
+	var slot := int(entry.get("slot", -1))
+	var weapon_id := str(entry.get("weapon", ""))
+	if not _swap_allowed(weapons, slot, weapon_id):
+		return {}
+	return {"slot": slot, "weapon": weapon_id}
+
+
+func _swap_allowed(weapons: Array[String], slot: int, weapon_id: String) -> bool:
+	if slot < 0 or slot >= weapons.size() or weapons.has(weapon_id):
+		return false
+	if not _app.data.weapon_defs().has(weapon_id) or not _app.arsenal.is_owned(ArsenalService.WEAPONS, weapon_id):
+		return false
+	# The run starts with the first weapon, and it has to be able to kill.
+	return slot != 0 or not GameData.flag(_app.data.weapon(weapon_id), "support")
+
+
+## Weapons the player could swap into `slot` of a challenge: owned, not already
+## in its set loadout, and able to start the run if it is the first slot.
+func swap_options(kind: String, slot: int) -> Array[String]:
+	var c := challenge(kind)
+	var set_weapons: Array[String] = []
+	set_weapons.assign(c.set_weapons)
+	var out: Array[String] = []
+	for weapon_id: String in _app.data.weapon_defs():
+		if _swap_allowed(set_weapons, slot, weapon_id):
+			out.append(weapon_id)
+	return out
+
+
+## Trades the weapon in `slot` of this period's `kind` challenge for
+## `weapon_id`, replacing any earlier swap. False if that is not allowed.
+func swap(kind: String, slot: int, weapon_id: String) -> bool:
+	var c := challenge(kind)
+	var set_weapons: Array[String] = []
+	set_weapons.assign(c.set_weapons)
+	if not _swap_allowed(set_weapons, slot, weapon_id):
+		return false
+	var swaps: Dictionary = _state().get("swaps", {})
+	swaps[str(c.id)] = {"slot": slot, "weapon": weapon_id}
+	_trim_dict(swaps)
+	_state()["swaps"] = swaps
+	_app.save.mark_dirty()
+	_app.analytics.track(Analytics.CHALLENGE_SWAP, {"kind": kind, "from": set_weapons[slot], "to": weapon_id})
+	changed.emit()
+	return true
+
+
+## Puts this period's `kind` challenge back to its set loadout.
+func unswap(kind: String) -> void:
+	var swaps: Dictionary = _state().get("swaps", {})
+	if swaps.erase(str(challenge(kind).id)):
+		_state()["swaps"] = swaps
+		_app.save.mark_dirty()
+		changed.emit()
 
 
 # ------------------------------------------------------------------- playing

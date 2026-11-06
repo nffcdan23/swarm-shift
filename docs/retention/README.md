@@ -101,6 +101,8 @@ The 10 rules:
 
 Permanent research, the core and its awakening still apply. A challenge can hand the player weapons they have not unlocked, which is a way to try them.
 
+**Weapon swap.** A drawn loadout can be a poor match for its rules, so SWAP WEAPON on the challenge card trades one of the challenge's weapons for any weapon the player owns. One swap per challenge: swapping again replaces it, and RESET puts the set loadout back. The reward is unchanged, and the swap lasts only for that period's challenge. A support weapon (the Prism Lance) cannot become the weapon the run starts with. Swapped runs still post to the challenge leaderboard.
+
 **Rewards are limited.**
 - Each pays once per period: at most 60 Crystals a week from challenges, and Credits worth a few ordinary runs.
 - A run that crosses midnight still pays for the day it started. One from two or more periods ago does not.

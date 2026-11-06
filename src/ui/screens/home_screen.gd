@@ -38,6 +38,7 @@ var _threat_up: NeonButton
 var _threat_label: Label
 var _threat_info: Label
 var _challenge_timer: Label
+var _swap: NeonButton
 var _daily_badge: PanelContainer
 var _trophy_badge: PanelContainer
 var _view := VIEW_SECTORS
@@ -63,6 +64,7 @@ func _build() -> void:
 
 	_mode = SegmentedControl.make(PackedStringArray(["SECTORS", "OVERDRIVE", "CHALLENGES"]))
 	_mode.changed.connect(_on_mode_changed)
+	App.challenges.changed.connect(_on_challenges_changed)
 	column.add_child(_mode)
 	_mode_hint = UiKit.caption("", UiTheme.TINY, Palette.DIM.lightened(0.25), HORIZONTAL_ALIGNMENT_CENTER)
 	# Challenge rules can run long; they wrap instead of widening the lobby.
@@ -79,9 +81,14 @@ func _build() -> void:
 	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_sector_title = UiKit.title("", UiTheme.TITLE, Palette.TEXT)
 	middle.add_child(_sector_title)
+	# Every line of the card wraps rather than widen it: once a challenge has
+	# been played its countdown carries the best result too, and a card wider
+	# than the screen shoves the whole lobby to the right.
 	_sector_info = UiKit.caption("", UiTheme.TINY, Palette.MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	_sector_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	middle.add_child(_sector_info)
 	_sector_reward = UiKit.caption("", UiTheme.TINY, Palette.GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	_sector_reward.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	middle.add_child(_sector_reward)
 	# Tags wrap onto a second line rather than widen the card: a Weekly
 	# Challenge can carry three long ones.
@@ -95,7 +102,14 @@ func _build() -> void:
 	_threat_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	middle.add_child(_threat_info)
 	_challenge_timer = UiKit.caption("", UiTheme.TINY, Palette.CYAN, HORIZONTAL_ALIGNMENT_CENTER)
+	_challenge_timer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	middle.add_child(_challenge_timer)
+	# A drawn loadout can be a poor match for its rules: trade one weapon.
+	_swap = NeonButton.make("SWAP WEAPON", NeonButton.Kind.GHOST, Palette.AMBER, "reroll", 44.0, UiTheme.TINY)
+	_swap.side_padding = 16.0
+	_swap.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_swap.pressed.connect(_open_swap)
+	middle.add_child(_swap)
 	row.add_child(middle)
 	_next = NeonButton.make("", NeonButton.Kind.GHOST, Palette.CYAN, "arrow_right", 84.0)
 	_next.min_width = 78.0
@@ -259,13 +273,16 @@ func refresh() -> void:
 	if not doctrine.is_empty():
 		parts.append(GameData.text(App.meta.def(doctrine), "name", doctrine).to_upper())
 	_loadout.text = "  -  ".join(parts)
-	_loadout.visible = not parts.is_empty()
 
 	var unlocked := App.campaign.endless_unlocked()
 	if not unlocked:
 		_view = VIEW_SECTORS
 	_mode.visible = unlocked
 	_mode.select(_view)
+	# A challenge sets its own weapons, so the start weapon named here would be
+	# wrong; its card names them instead (the core picture stays).
+	_core_name.visible = _view != VIEW_CHALLENGES
+	_loadout.visible = not parts.is_empty() and _view != VIEW_CHALLENGES
 	_mode.set_badge(VIEW_CHALLENGES, App.challenges.open_count())
 	var unlock_sector := GameData.integer(App.data.stages, "endless_unlock_sector", 3)
 	_mode_hint.visible = not unlocked
@@ -273,6 +290,7 @@ func refresh() -> void:
 	_threat_row.visible = false
 	_threat_info.visible = false
 	_challenge_timer.visible = false
+	_swap.visible = false
 	_play.set_enabled(true)
 	_sector_reward.add_theme_color_override("font_color", Palette.GOLD)
 
@@ -429,6 +447,8 @@ func _show_challenge() -> void:
 	_mode_hint.visible = true
 	_mode_hint.text = ". ".join(PackedStringArray(c.rule_descs)).to_upper()
 	_challenge_timer.visible = true
+	_swap.visible = true
+	_swap.set_label("SWAPPED: CHANGE" if bool(c.swapped) else "SWAP WEAPON")
 	_update_countdown()
 	_prev.set_enabled(kind == ChallengeService.WEEKLY)
 	_next.set_enabled(kind == ChallengeService.DAILY)
@@ -489,6 +509,16 @@ func _on_play() -> void:
 				shell.request_play(CampaignService.MODE_CHALLENGE)
 		_:
 			shell.request_play(CampaignService.MODE_SECTOR)
+
+
+func _open_swap() -> void:
+	shell.open_dialog(ChallengeSwapModal.new(App.challenges.selected_kind()))
+
+
+## A swap, a clear or a new period: show it at once.
+func _on_challenges_changed() -> void:
+	if _view == VIEW_CHALLENGES and is_inside_tree():
+		refresh()
 
 
 func _open_achievements() -> void:

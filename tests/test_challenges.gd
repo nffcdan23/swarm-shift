@@ -196,3 +196,84 @@ func test_old_saves_start_with_no_challenge_history() -> void:
 	if app.campaign.highest_cleared() >= app.challenges.unlock_sector():
 		check_eq(app.challenges.open_count(), 2, "both of today's challenges are waiting")
 	fresh_profile()
+
+
+# ---------------------------------------------------------------- weapon swap
+
+## A Daily with two weapons in the next month, and its period index.
+func _two_weapon_daily(challenges: ChallengeService) -> int:
+	var today := challenges.period_index(ChallengeService.DAILY)
+	for k in 60:
+		var c := challenges.challenge(ChallengeService.DAILY, today + k)
+		if (c.weapons as Array).size() == 2 and not GameData.flag(app.data.weapon(str((c.weapons as Array)[1])), "support"):
+			return today + k
+	return today
+
+
+func _own_all_weapons() -> void:
+	for weapon_id: String in app.data.weapon_defs():
+		app.arsenal.grant(ArsenalService.WEAPONS, weapon_id, "test")
+
+
+func test_a_challenge_weapon_can_be_swapped_for_one_you_own() -> void:
+	var challenges := _fresh()
+	var index := _two_weapon_daily(challenges)
+	app.clock.offset_seconds = (index - challenges.period_index(ChallengeService.DAILY)) * DAY
+	challenges.select(ChallengeService.DAILY)
+	var c := challenges.challenge(ChallengeService.DAILY)
+	var set_weapons: Array = c.weapons
+	check_eq((set_weapons as Array).size(), 2, "a two-weapon Daily to swap in")
+	check(not bool(c.swapped), "nothing is swapped to begin with")
+	# Only weapons you own, and none already in the loadout.
+	var options := challenges.swap_options(ChallengeService.DAILY, 1)
+	for weapon_id in options:
+		check(app.arsenal.is_owned(ArsenalService.WEAPONS, weapon_id), "%s is owned" % weapon_id)
+		check(not set_weapons.has(weapon_id), "%s is not already in the loadout" % weapon_id)
+	_own_all_weapons()
+	options = challenges.swap_options(ChallengeService.DAILY, 1)
+	var pick := options[0]
+	check(challenges.swap(ChallengeService.DAILY, 1, pick), "a swap goes through")
+	c = challenges.challenge(ChallengeService.DAILY)
+	check(bool(c.swapped), "the challenge shows it is swapped")
+	check_eq(Array(c.weapons), [set_weapons[0], pick], "the second weapon is replaced")
+	check(str(c.loadout).contains(GameData.text(app.data.weapon(pick), "name").to_upper()), "and the loadout names it (%s)" % c.loadout)
+	var config := RunConfig.from_profile(app, CampaignService.MODE_CHALLENGE)
+	check_eq(Array(config.weapon_pool), [set_weapons[0], pick], "the run is offered the swapped weapons")
+	# One swap at a time: swapping the other slot replaces the first swap.
+	var first_options := challenges.swap_options(ChallengeService.DAILY, 0)
+	check(challenges.swap(ChallengeService.DAILY, 0, first_options[0]), "swapping the other weapon goes through")
+	c = challenges.challenge(ChallengeService.DAILY)
+	check_eq(Array(c.weapons), [first_options[0], set_weapons[1]], "and replaces the earlier swap: only one weapon differs")
+	check_eq(int(c.reward.credits), int(challenges.challenge(ChallengeService.DAILY).reward.credits), "the reward is unchanged")
+	challenges.unswap(ChallengeService.DAILY)
+	c = challenges.challenge(ChallengeService.DAILY)
+	check(not bool(c.swapped) and Array(c.weapons) == Array(set_weapons), "RESET puts the set loadout back")
+	# A swap belongs to its period: tomorrow's challenge is its own.
+	challenges.swap(ChallengeService.DAILY, 1, pick)
+	app.clock.offset_seconds += DAY
+	check(not bool(challenges.challenge(ChallengeService.DAILY).swapped), "tomorrow's challenge starts unswapped")
+	app.clock.offset_seconds = 0
+	app.save.section("challenges")["clock_high"] = 0
+
+
+func test_a_swap_never_starts_a_run_with_a_weapon_that_cannot_kill() -> void:
+	var challenges := _fresh()
+	_own_all_weapons()
+	var support := ""
+	for weapon_id: String in app.data.weapon_defs():
+		if GameData.flag(app.data.weapon(weapon_id), "support"):
+			support = weapon_id
+	check(not support.is_empty(), "there is a support weapon to test with")
+	var c := challenges.challenge(ChallengeService.DAILY)
+	if (c.weapons as Array).has(support):
+		return
+	check(not challenges.swap_options(ChallengeService.DAILY, 0).has(support), "the Lance is not offered as the first weapon")
+	check(not challenges.swap(ChallengeService.DAILY, 0, support), "and cannot be swapped in there")
+	check(not challenges.swap(ChallengeService.DAILY, 0, "no_such_weapon"), "nor can a weapon that does not exist")
+	if (c.weapons as Array).size() > 1:
+		check(challenges.swap_options(ChallengeService.DAILY, 1).has(support), "it may take the second slot")
+	app.save.section("unlocks")["weapons"] = []
+	challenges.unswap(ChallengeService.DAILY)
+	var owned_before := challenges.swap_options(ChallengeService.DAILY, 0)
+	for weapon_id in owned_before:
+		check(app.arsenal.is_owned(ArsenalService.WEAPONS, weapon_id), "without unlocks, only default weapons are offered (%s)" % weapon_id)

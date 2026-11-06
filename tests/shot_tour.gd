@@ -214,6 +214,28 @@ func _run() -> void:
 		await _shot("06_retention_results_daily")
 		screen.queue_free()
 		await _wait(0.3)
+		# Back in the lobby after that clear: its best result once pushed the
+		# whole lobby to the right. Then the weapon swap.
+		App.challenges.select(ChallengeService.DAILY)
+		home._mode.select(HomeScreen.VIEW_CHALLENGES)
+		home._on_mode_changed(HomeScreen.VIEW_CHALLENGES)
+		await _wait(0.5)
+		await _shot("06_retention_challenge_cleared")
+		for weapon_id: String in ["scatter", "orbit", "missile", "railgun"]:
+			App.arsenal.grant(ArsenalService.WEAPONS, weapon_id, "tour")
+		home._open_swap()
+		await _wait(0.7)
+		await _shot("06_retention_challenge_swap")
+		var swap_options := App.challenges.swap_options(ChallengeService.DAILY, 0)
+		if not swap_options.is_empty():
+			App.challenges.swap(ChallengeService.DAILY, 0, swap_options[0])
+		for dialog in menu.find_children("*", "ChallengeSwapModal", true, false):
+			(dialog as Modal).close()
+		await _wait(0.6)
+		await _shot("06_retention_challenge_swapped")
+		App.challenges.unswap(ChallengeService.DAILY)
+		home._mode.select(HomeScreen.VIEW_SECTORS)
+		home._on_mode_changed(HomeScreen.VIEW_SECTORS)
 
 	if _wants("progress"):
 		await _progression(menu)
