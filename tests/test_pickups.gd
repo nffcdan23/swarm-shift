@@ -309,26 +309,49 @@ func _drawn_color(arena: Arena, px: float, py: float) -> Color:
 	return Color(batch.buf[o + 8], batch.buf[o + 9], batch.buf[o + 10], batch.buf[o + 11])
 
 
-func test_resting_pickups_sit_back_so_enemies_read_first() -> void:
+func test_resting_pickups_are_clear_when_calm_and_fade_in_a_crowd() -> void:
 	fresh_profile()
 	var arena := _arena(_still_config(12))
 	arena.director.paused = true
 	arena.enemies.clear()
 	var rest := GameData.dict(GameData.dict(app.data.game, "pickups"), "resting")
+	var calm := GameData.dict(rest, "calm")
+	var crowded := GameData.dict(rest, "crowded")
 	var px := arena.player.x
 	var py := arena.player.y
 	var far := Vector2(px + 600.0, py)
+	var credit_at := Vector2(px - 600.0, py)
+	var repair_at := Vector2(px, py + 600.0)
 	arena.pickups.drop_xp(far.x, far.y, 1.0)
-	arena.pickups.drop(PickupSystem.KIND_CREDIT, px - 600.0, py, 1.0)
-	arena.pickups.drop(PickupSystem.KIND_REPAIR, px, py + 600.0, 1.0)
+	arena.pickups.drop(PickupSystem.KIND_CREDIT, credit_at.x, credit_at.y, 1.0)
+	arena.pickups.drop(PickupSystem.KIND_REPAIR, repair_at.x, repair_at.y, 1.0)
 	for s in 20:
 		arena.step(DT)
+	# No enemies about: drops are easy to see.
+	check_near(arena.pickups.crowd, 0.0, 0.001, "an empty screen counts as calm")
 	var gem := _drawn_color(arena, far.x, far.y)
-	check(gem.r < 0.75 and gem.a < 1.0, "energy on the floor is drawn dim and see-through (%s)" % gem)
-	check_near(gem.r, GameData.num(rest, "gem_brightness"), 0.01, "as bright as game.json says")
-	var credit := _drawn_color(arena, px - 600.0, py)
-	check(credit.r < 1.0 and credit.r > gem.r, "Credits are dimmed too, less than energy (%s)" % credit)
-	var repair := _drawn_color(arena, px, py + 600.0)
+	check_near(gem.r, GameData.num(calm, "gem_brightness"), 0.01, "on a calm screen energy is drawn bright (%s)" % gem)
+	check_near(gem.a, GameData.num(calm, "gem_alpha"), 0.01, "and nearly solid")
+	# Fill the screen: the gems fade back, gradually rather than at once.
+	for k in 120:
+		var angle := TAU * float(k) / 120.0
+		var dist := 260.0 + 30.0 * float(k % 8)
+		arena.enemies.spawn(arena.enemies.type_of("swarmer"), px + cos(angle) * dist, py + sin(angle) * dist)
+	arena.step(DT)
+	arena.step(DT)
+	var easing := arena.pickups.crowd
+	check(easing > 0.0 and easing < 0.2, "the fade starts at once but eases in (crowd %.2f after two steps)" % easing)
+	for s in int(2.0 / DT):
+		arena.player.x = px
+		arena.player.y = py
+		arena.step(DT)
+	check_near(arena.pickups.crowd, 1.0, 0.001, "a screen full of enemies counts as crowded")
+	gem = _drawn_color(arena, far.x, far.y)
+	check_near(gem.r, GameData.num(crowded, "gem_brightness"), 0.01, "in a crowd energy is drawn dim (%s)" % gem)
+	check_near(gem.a, GameData.num(crowded, "gem_alpha"), 0.01, "and see-through")
+	var credit := _drawn_color(arena, credit_at.x, credit_at.y)
+	check(credit.r < 1.0 and credit.r >= gem.r, "Credits fade too, never below energy (%s)" % credit)
+	var repair := _drawn_color(arena, repair_at.x, repair_at.y)
 	check(repair.r >= 0.99 and repair.a >= 0.99, "a special drop is never dimmed (%s)" % repair)
 	# Walk up to the energy: once it flies to the player it lights up.
 	# One step: it is pulled in at once, and arrives a few steps later.

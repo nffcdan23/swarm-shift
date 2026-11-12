@@ -90,8 +90,12 @@
       { "min_xp": 5, "sprite": "gem_m", "size": 36 },
       { "min_xp": 20, "sprite": "gem_l", "size": 48 }
     ],
-    "_resting_doc": "Energy and Credits lying on the floor are drawn dimmer and partly see-through, so enemies read first in a crowded fight. They light up to full once they fly to the player. Special drops are never dimmed.",
-    "resting": { "gem_brightness": 0.5, "gem_alpha": 0.7, "credit_brightness": 0.55, "credit_alpha": 0.75 },
+    "_resting_doc": "How energy and Credits lying on the floor are drawn: brightness and alpha on a calm screen and on a crowded one. 'crowd' runs from 0 at calm_enemies or fewer within crowd_radius of the player to 1 at crowded_enemies, eased over fade_seconds, and the look is blended between the two. So early on a drop is easy to see, and in a big fight the gems fade back and the swarm reads first. A pickup lights up to full once it flies to the player. Special drops are never dimmed.",
+    "resting": {
+      "calm": { "gem_brightness": 0.9, "gem_alpha": 0.95, "credit_brightness": 0.95, "credit_alpha": 0.95 },
+      "crowded": { "gem_brightness": 0.42, "gem_alpha": 0.6, "credit_brightness": 0.5, "credit_alpha": 0.7 },
+      "calm_enemies": 12, "crowded_enemies": 70, "crowd_radius": 760, "fade_seconds": 1.5
+    },
     "repair_heal_fraction": 0.25,
     "_merge_doc": "When the field reaches max_pickups (or max_credit_pickups), pickups farther than merge_keep_radius from the player are merged into a neighbour of the same kind within a grid cell, trying each cell size in turn, until the field is down to merge_target of its cap. New drops then always appear where they were earned. Merging moves value, never changes it.",
     "merge_keep_radius": 900,

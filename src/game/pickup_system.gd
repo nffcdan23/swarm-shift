@@ -64,12 +64,23 @@ var _merge_target := 0.8
 var _xp_color := Color("5cffb1")
 var _credit_color := Color("ffd15c")
 ## How bright (0..1) and how opaque energy and Credits are while they lie on
-## the floor. Kept low so the swarm reads first in a big fight; a pickup lights
-## up to full once it starts flying to the player. Special drops are never dimmed.
-var _gem_lit := 1.0
-var _gem_alpha := 1.0
-var _credit_lit := 1.0
-var _credit_alpha := 1.0
+## the floor, on a calm screen and on a crowded one (game.json
+## pickups.resting). With few enemies around a drop is easy to see; as the
+## screen fills up they fade back so the swarm reads first. A pickup lights up
+## to full once it flies to the player. Special drops are never dimmed.
+var _gem_calm := Vector2(1.0, 1.0)      ## (brightness, alpha)
+var _gem_crowded := Vector2(1.0, 1.0)
+var _credit_calm := Vector2(1.0, 1.0)
+var _credit_crowded := Vector2(1.0, 1.0)
+var _calm_enemies := 12.0
+var _crowded_enemies := 70.0
+var _crowd_r := 760.0
+var _crowd_fade := 1.5
+## How crowded the screen is, 0 (calm) to 1 (crowded), eased over time.
+var crowd := 0.0
+## The resting look this step, (brightness, alpha), for energy and Credits.
+var _gem_look := Vector2(1.0, 1.0)
+var _credit_look := Vector2(1.0, 1.0)
 
 
 func setup(arena: Arena) -> void:
@@ -84,10 +95,14 @@ func setup(arena: Arena) -> void:
 	_magnet_accel = GameData.num(cfg, "magnet_accel", 2600.0)
 	_tiers = GameData.list(cfg, "gem_tiers")
 	var rest := GameData.dict(cfg, "resting")
-	_gem_lit = GameData.num(rest, "gem_brightness", 1.0)
-	_gem_alpha = GameData.num(rest, "gem_alpha", 1.0)
-	_credit_lit = GameData.num(rest, "credit_brightness", 1.0)
-	_credit_alpha = GameData.num(rest, "credit_alpha", 1.0)
+	_gem_calm = _look(GameData.dict(rest, "calm"), "gem")
+	_gem_crowded = _look(GameData.dict(rest, "crowded"), "gem")
+	_credit_calm = _look(GameData.dict(rest, "calm"), "credit")
+	_credit_crowded = _look(GameData.dict(rest, "crowded"), "credit")
+	_calm_enemies = GameData.num(rest, "calm_enemies", 12.0)
+	_crowded_enemies = maxf(GameData.num(rest, "crowded_enemies", 70.0), _calm_enemies + 1.0)
+	_crowd_r = GameData.num(rest, "crowd_radius", 760.0)
+	_crowd_fade = maxf(GameData.num(rest, "fade_seconds", 1.5), 0.05)
 	_keep_r = GameData.num(cfg, "merge_keep_radius", 900.0)
 	if not GameData.list(cfg, "merge_cells").is_empty():
 		_merge_cells = GameData.list(cfg, "merge_cells")
@@ -370,7 +385,33 @@ func magnetise_all() -> void:
 			pulled[i] = 1
 
 
+static func _look(entry: Dictionary, prefix: String) -> Vector2:
+	return Vector2(GameData.num(entry, prefix + "_brightness", 1.0), GameData.num(entry, prefix + "_alpha", 1.0))
+
+
+## Eases `crowd` towards how many enemies are near the player now, and sets
+## this step's resting look from it.
+func _update_crowd(dt: float) -> void:
+	var enemies := _a.enemies
+	var px := _a.player.x
+	var py := _a.player.y
+	var r2 := _crowd_r * _crowd_r
+	var near := 0
+	for i in enemies.count:
+		if enemies.hp[i] <= 0.0:
+			continue
+		var dx := enemies.x[i] - px
+		var dy := enemies.y[i] - py
+		if dx * dx + dy * dy <= r2:
+			near += 1
+	var target := clampf((float(near) - _calm_enemies) / (_crowded_enemies - _calm_enemies), 0.0, 1.0)
+	crowd = move_toward(crowd, target, dt / _crowd_fade)
+	_gem_look = _gem_calm.lerp(_gem_crowded, crowd)
+	_credit_look = _credit_calm.lerp(_credit_crowded, crowd)
+
+
 func update(dt: float) -> void:
+	_update_crowd(dt)
 	var player := _a.player
 	var px := player.x
 	var py := player.y
@@ -429,11 +470,11 @@ func update(dt: float) -> void:
 			var alpha := 1.0
 			if pulled[i] == 0:
 				if kind[i] == KIND_XP:
-					lit = _gem_lit
-					alpha = _gem_alpha
+					lit = _gem_look.x
+					alpha = _gem_look.y
 				elif kind[i] == KIND_CREDIT:
-					lit = _credit_lit
-					alpha = _credit_alpha
+					lit = _credit_look.x
+					alpha = _credit_look.y
 			buf[o + 8] = lit
 			buf[o + 9] = lit
 			buf[o + 10] = lit
