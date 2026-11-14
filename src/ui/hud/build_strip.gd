@@ -1,28 +1,36 @@
 class_name BuildStrip
 extends VBoxContainer
-## Compact read-out of the current build: weapons, passives and augments as
-## chips with their levels. Shown on the level-up and pause screens so a choice
-## can be made with the whole build in view.
+## Compact read-out of the current build, shown on the level-up and pause
+## screens so a choice can be made with the whole build in view.
 ##
-## The chips flow: they fill a row as wide as the screen it sits on, centred,
-## then carry on in the next row down. Nothing here can be wider than one chip,
-## so a big build never widens (and so never shifts) the screen around it.
-## Until November 2026 each group was one fixed row, and a late-run build of
-## eleven passives and augments pushed the level-up screen off to the right.
+## Three labelled sections, top to bottom: WEAPONS, PASSIVES, AUGMENTS. Within
+## a section the rarest come first (legendary, epic, rare, common), and items
+## of the same rarity keep the order they were taken in. A section with nothing
+## in it is left out.
+## Weapons wear their own colour, passives are plain, augments wear their
+## rarity's colour, as on the cards that offer them.
 ##
-## Order: weapons first, then passives and augments together, rarest first
-## (legendary, epic, rare, common); within a rarity, in the order they were
-## taken.
+## Each section's chips flow: they fill a row as wide as the screen the strip
+## sits on, centred, then carry on in the next row down. Nothing here can be
+## wider than one chip, so a big build never widens (and so never shifts) the
+## screen around it. Until November 2026 each group was one fixed row, and a
+## late-run build pushed the level-up screen off to the right.
 
+const WEAPONS := "weapons"
+const PASSIVES := "passives"
+const AUGMENTS := "augments"
+const SECTIONS: Array[String] = [WEAPONS, PASSIVES, AUGMENTS]
+const TITLES := {WEAPONS: "WEAPONS", PASSIVES: "PASSIVES", AUGMENTS: "AUGMENTS"}
 ## Rarities from rarest down. Anything else sorts after common.
 const RARITY_ORDER: Array[String] = ["legendary", "epic", "rare", "common"]
 
-var flow: HFlowContainer
+## Each shown section's chip flow, by section id.
+var flows: Dictionary = {}
 
 
 static func make(arena: Arena) -> BuildStrip:
 	var strip := BuildStrip.new()
-	strip.add_theme_constant_override("separation", 10)
+	strip.add_theme_constant_override("separation", 4)
 	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	strip.fill(arena)
 	return strip
@@ -31,19 +39,30 @@ static func make(arena: Arena) -> BuildStrip:
 func fill(arena: Arena) -> void:
 	for child in get_children():
 		child.queue_free()
-	flow = HFlowContainer.new()
-	flow.alignment = FlowContainer.ALIGNMENT_CENTER
-	flow.add_theme_constant_override("h_separation", 10)
-	flow.add_theme_constant_override("v_separation", 10)
-	flow.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(flow)
-	for entry in entries(arena):
-		flow.add_child(_chip(str(entry.icon), entry.color, int(entry.level), int(entry.max_level), bool(entry.evolved)))
+	flows.clear()
+	var all := sections(arena)
+	for section_id in SECTIONS:
+		var items: Array = all[section_id]
+		if items.is_empty():
+			continue
+		if not flows.is_empty():
+			add_child(UiKit.gap(6))
+		add_child(UiKit.caption(str(TITLES[section_id]), UiTheme.TINY, Palette.MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+		var flow := HFlowContainer.new()
+		flow.alignment = FlowContainer.ALIGNMENT_CENTER
+		flow.add_theme_constant_override("h_separation", 10)
+		flow.add_theme_constant_override("v_separation", 10)
+		flow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		for entry: Dictionary in items:
+			flow.add_child(_chip(str(entry.icon), entry.color, int(entry.level), int(entry.max_level), bool(entry.evolved)))
+		add_child(flow)
+		flows[section_id] = flow
 
 
-## Every chip in the order it is shown: {kind, id, rarity, icon, color, level,
-## max_level, evolved}. Weapons first, then passives and augments by rarity.
-static func entries(arena: Arena) -> Array[Dictionary]:
+## The build by section: {WEAPONS: [...], PASSIVES: [...], AUGMENTS: [...]},
+## each a list of {id, rarity, icon, color, level, max_level, evolved}, rarest
+## first and in the order taken within a rarity.
+static func sections(arena: Arena) -> Dictionary:
 	var data := arena.data
 	var build := arena.build
 	var max_weapon := GameData.integer(data.weapons, "max_level", 5)
@@ -51,28 +70,24 @@ static func entries(arena: Arena) -> Array[Dictionary]:
 	var weapons: Array[Dictionary] = []
 	for weapon_id in build.weapon_order:
 		var def := data.weapon(weapon_id)
-		weapons.append({"kind": "weapon", "id": weapon_id, "rarity": GameData.text(def, "rarity", "rare"),
-			"icon": GameData.text(def, "icon", "star"), "color": GameData.color(def, "color", Palette.CYAN),
+		weapons.append({"id": weapon_id, "rarity": GameData.text(def, "rarity", "rare"), "icon": GameData.text(def, "icon", "star"), "color": GameData.color(def, "color", Palette.CYAN),
 			"level": build.weapon_level(weapon_id), "max_level": max_weapon, "evolved": build.evolved.has(weapon_id)})
 
-	var extras: Array[Dictionary] = []
+	var passives: Array[Dictionary] = []
 	for passive_id in build.passive_order:
 		var def := GameData.dict(data.passives(), passive_id)
-		var rarity_id := GameData.text(def, "rarity", "common")
-		# Common passives stay plain; rarer ones wear their rarity's colour.
-		var color := Palette.TEXT if rarity_id == "common" else GameData.color(data.rarity(rarity_id), "color", Palette.TEXT)
-		extras.append({"kind": "passive", "id": passive_id, "rarity": rarity_id, "icon": GameData.text(def, "icon", "star"),
-			"color": color, "level": build.passive_level(passive_id), "max_level": GameData.integer(def, "max_level", 5), "evolved": false})
+		passives.append({"id": passive_id, "rarity": GameData.text(def, "rarity", "common"), "icon": GameData.text(def, "icon", "star"), "color": Palette.TEXT,
+			"level": build.passive_level(passive_id), "max_level": GameData.integer(def, "max_level", 5), "evolved": false})
+
+	var augments: Array[Dictionary] = []
 	for augment_id in build.augments:
 		var def := GameData.dict(data.augments(), augment_id)
 		var rarity_id := GameData.text(def, "rarity", "epic")
-		extras.append({"kind": "augment", "id": augment_id, "rarity": rarity_id, "icon": GameData.text(def, "icon", "star"),
-			"color": GameData.color(data.rarity(rarity_id), "color", Palette.VIOLET), "level": 0, "max_level": 0, "evolved": false})
+		var rarity := data.rarity(rarity_id)
+		augments.append({"id": augment_id, "rarity": rarity_id, "icon": GameData.text(def, "icon", "star"), "color": GameData.color(rarity, "color", Palette.VIOLET),
+			"level": 0, "max_level": 0, "evolved": false})
 
-	var out: Array[Dictionary] = []
-	out.append_array(_by_rarity(weapons))
-	out.append_array(_by_rarity(extras))
-	return out
+	return {WEAPONS: _by_rarity(weapons), PASSIVES: _by_rarity(passives), AUGMENTS: _by_rarity(augments)}
 
 
 ## Rarest first, keeping the order taken within a rarity.

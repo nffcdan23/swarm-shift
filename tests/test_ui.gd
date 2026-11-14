@@ -1523,10 +1523,10 @@ func _late_build(arena: Arena) -> void:
 			arena.build.synergies.append(synergy_ids[k])
 
 
-## Rows of the strip's chips, top to bottom: how many sit at each height.
-func _strip_rows(strip: BuildStrip) -> Array[int]:
+## Rows of a flow's chips, top to bottom: how many sit at each height.
+func _flow_rows(flow: HFlowContainer) -> Array[int]:
 	var by_y := {}
-	for chip in strip.flow.get_children():
+	for chip in flow.get_children():
 		var y := roundi((chip as Control).global_position.y)
 		by_y[y] = int(by_y.get(y, 0)) + 1
 	var keys := by_y.keys()
@@ -1537,10 +1537,24 @@ func _strip_rows(strip: BuildStrip) -> Array[int]:
 	return rows
 
 
-func test_a_big_build_never_pushes_the_upgrade_screen_sideways() -> void:
-	fresh_profile()
+## Every row of a flow is centred on the screen's middle (x = 360).
+func _check_rows_centred(flow: HFlowContainer, what: String) -> void:
+	var by_row := {}
+	for chip in flow.get_children():
+		var r := (chip as Control).get_global_rect()
+		var y := roundi(r.position.y)
+		var span: Vector2 = by_row.get(y, Vector2(INF, -INF))
+		by_row[y] = Vector2(minf(span.x, r.position.x), maxf(span.y, r.end.x))
+	for y: int in by_row:
+		var span: Vector2 = by_row[y]
+		check(absf((span.x + span.y) * 0.5 - 360.0) < 3.0, "%s: the row at %d is centred (%.0f to %.0f)" % [what, y, span.x, span.y])
+
+
+## Opens the level-up screen as an Elite Cache on a phone of `height`, with a
+## late-run build. Returns [phone, arena, hud].
+func _big_build_cache(height: int) -> Array:
 	var phone := SubViewport.new()
-	phone.size = Vector2i(720, 1560)
+	phone.size = Vector2i(720, height)
 	host.add_child(phone)
 	var config := RunConfig.for_testing(app.data, 31)
 	config.autopilot = false
@@ -1552,10 +1566,19 @@ func test_a_big_build_never_pushes_the_upgrade_screen_sideways() -> void:
 	arena.add_xp(arena.xp_needed + 1.0)
 	arena.step(1.0 / 30.0)
 	await _frames(2)
-	var overlay := hud._levelup
 	# An Elite Cache, like the screenshot that found this.
-	overlay.present(arena.current_offers, true)
+	hud._levelup.present(arena.current_offers, true)
 	await _frames(4)
+	return [phone, arena, hud]
+
+
+func test_a_big_build_never_pushes_the_upgrade_screen_sideways() -> void:
+	fresh_profile()
+	var setup: Array = await _big_build_cache(1560)
+	var phone := setup[0] as SubViewport
+	var arena := setup[1] as Arena
+	var hud := setup[2] as Hud
+	var overlay := hud._levelup
 	var edge := _right_edge(overlay)
 	check(float(edge[0]) <= 720.5, "nothing past the right edge (%.0f of 720, widest: %s)" % [float(edge[0]), str(edge[1])])
 	for card in overlay._cards:
@@ -1565,45 +1588,47 @@ func test_a_big_build_never_pushes_the_upgrade_screen_sideways() -> void:
 	var strips := overlay.find_children("*", "BuildStrip", true, false)
 	check_eq(strips.size(), 1, "the level-up screen shows the build")
 	var strip := strips[0] as BuildStrip
-	check_eq(strip.flow.get_child_count(), 19, "every weapon, passive and augment has a chip")
-	var rows := _strip_rows(strip)
-	check(rows.size() >= 2, "nineteen chips take more than one row (%s)" % str(rows))
-	for k in range(1, rows.size()):
-		check(rows[k] <= rows[0], "the first row is filled before the next (%s)" % str(rows))
-	var flow_rect := strip.flow.get_global_rect()
-	check(flow_rect.size.x <= 720.5 and absf(flow_rect.get_center().x - 360.0) < 2.0, "the strip is centred on the screen (%s)" % flow_rect)
-	# Each row is centred too, not packed to the left.
-	var by_row := {}
-	for chip in strip.flow.get_children():
-		var r := (chip as Control).get_global_rect()
-		var y := roundi(r.position.y)
-		var span: Vector2 = by_row.get(y, Vector2(INF, -INF))
-		by_row[y] = Vector2(minf(span.x, r.position.x), maxf(span.y, r.end.x))
-	for y: int in by_row:
-		var span: Vector2 = by_row[y]
-		check(absf((span.x + span.y) * 0.5 - 360.0) < 3.0, "the row at %d is centred (%.0f to %.0f)" % [y, span.x, span.y])
-	# Order: weapons first, then passives and augments, rarest first.
-	var order := BuildStrip.entries(arena)
-	var kinds: Array[String] = []
+	# Three sections, top to bottom, each labelled and holding only its kind.
+	check_eq(strip.flows.keys(), [BuildStrip.WEAPONS, BuildStrip.PASSIVES, BuildStrip.AUGMENTS], "weapons, passives and augments each get a section")
+	for title: String in ["WEAPONS", "PASSIVES", "AUGMENTS"]:
+		check(_has_text(strip, title), "the %s section is labelled" % title)
+	var counts := {BuildStrip.WEAPONS: arena.build.weapon_order.size(), BuildStrip.PASSIVES: arena.build.passive_order.size(),
+		BuildStrip.AUGMENTS: arena.build.augments.size()}
+	var top := -INF
+	for section_id: String in strip.flows:
+		var flow := strip.flows[section_id] as HFlowContainer
+		check_eq(flow.get_child_count(), int(counts[section_id]), "%s: one chip each" % section_id)
+		var rect := flow.get_global_rect()
+		check(rect.position.y > top, "%s sits below the section before it" % section_id)
+		top = rect.end.y
+		check(rect.size.x <= 720.5 and absf(rect.get_center().x - 360.0) < 2.0, "%s is centred on the screen (%s)" % [section_id, rect])
+		var rows := _flow_rows(flow)
+		for k in range(1, rows.size()):
+			check(rows[k] <= rows[0], "%s: the first row is filled before the next (%s)" % [section_id, str(rows)])
+		_check_rows_centred(flow, section_id)
+	# Within each section: rarest first, and in the order taken within a rarity.
+	var by_section := BuildStrip.sections(arena)
 	var rank := {"legendary": 0, "epic": 1, "rare": 2, "common": 3}
-	var last_weapon := -1
-	var first_extra := order.size()
-	for k in order.size():
-		if str(order[k].kind) == "weapon":
-			last_weapon = k
-		else:
-			first_extra = mini(first_extra, k)
-	check(last_weapon < first_extra, "weapons come first")
-	var previous := -1
-	var sorted := true
-	for k in range(first_extra, order.size()):
-		var r := int(rank[str(order[k].rarity)])
-		if r < previous:
-			sorted = false
-		previous = r
-		kinds.append("%s:%s" % [order[k].id, order[k].rarity])
-	check(sorted, "then passives and augments, legendary to common (%s)" % ", ".join(kinds))
-	check_eq(str(order[first_extra].id), "storm_crit", "the first legendary taken leads")
+	var taken := {BuildStrip.WEAPONS: Array(arena.build.weapon_order), BuildStrip.PASSIVES: Array(arena.build.passive_order),
+		BuildStrip.AUGMENTS: Array(arena.build.augments)}
+	for section_id: String in by_section:
+		var items: Array = by_section[section_id]
+		check_eq(items.size(), (taken[section_id] as Array).size(), "%s: everything is listed" % section_id)
+		var shown: Array[String] = []
+		var in_order := true
+		for k in range(1, items.size()):
+			var a := int(rank[str(items[k - 1].rarity)])
+			var b := int(rank[str(items[k].rarity)])
+			var taken_order: Array = taken[section_id]
+			if b < a or (b == a and taken_order.find(items[k].id) < taken_order.find(items[k - 1].id)):
+				in_order = false
+		for item: Dictionary in items:
+			shown.append("%s:%s" % [item.id, item.rarity])
+		check(in_order, "%s: rarest first, then in the order taken (%s)" % [section_id, ", ".join(shown)])
+	var augments: Array = by_section[BuildStrip.AUGMENTS]
+	check_eq([str(augments[0].id), str(augments[1].id)], ["storm_crit", "barrage"], "the two legendary augments lead, in the order taken")
+	var passives: Array = by_section[BuildStrip.PASSIVES]
+	check_eq(str(passives[0].id), "multishot", "the epic passive leads its section")
 	# The pause screen shows the same strip: it must fit too.
 	arena.choose(0)
 	await _frames(2)
@@ -1611,6 +1636,31 @@ func test_a_big_build_never_pushes_the_upgrade_screen_sideways() -> void:
 	await _frames(4)
 	edge = _right_edge(hud)
 	check(float(edge[0]) <= 720.5, "the pause screen fits with the same build (%.0f of 720, widest: %s)" % [float(edge[0]), str(edge[1])])
+	hud.queue_free()
+	host.remove_child(arena)
+	arena.free()
+	host.remove_child(phone)
+	phone.free()
+	await _frames(1)
+
+
+func test_a_big_build_fits_a_short_phone_top_to_bottom() -> void:
+	fresh_profile()
+	# The shortest screen the game supports: the project's own 720 x 1280.
+	var setup: Array = await _big_build_cache(1280)
+	var phone := setup[0] as SubViewport
+	var arena := setup[1] as Arena
+	var hud := setup[2] as Hud
+	var overlay := hud._levelup
+	var top := INF
+	var bottom := -INF
+	for node in overlay._column.find_children("*", "Control", true, false):
+		var control := node as Control
+		if not control.is_visible_in_tree() or control.size.y <= 0.0:
+			continue
+		top = minf(top, control.get_global_rect().position.y)
+		bottom = maxf(bottom, control.get_global_rect().end.y)
+	check(top >= -0.5 and bottom <= 1280.5, "the cards, reroll and whole build fit a 1280-tall screen (%.0f to %.0f)" % [top, bottom])
 	hud.queue_free()
 	host.remove_child(arena)
 	arena.free()
