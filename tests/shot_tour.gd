@@ -289,6 +289,33 @@ func _run() -> void:
 	hud.handle_back()
 	await _wait(0.4)
 
+	# A late-run build of four weapons, seven passives and eight augments: its
+	# strip once pushed the level-up screen off to the right. Shown on an Elite
+	# Cache and on the pause screen.
+	if _wants("levelup") or _wants("pause"):
+		for weapon_id: String in ["scatter", "orbit", "nova"]:
+			if arena.build.weapon_order.size() < 4 and not arena.build.weapons.has(weapon_id):
+				arena.grant_weapon(weapon_id, 5)
+		for entry: Array in [["amplifier", 5], ["plating", 1], ["multishot", 2], ["lethality", 5], ["fortune", 1], ["expander", 2], ["nanobots", 3]]:
+			arena.build.set_passive(str(entry[0]), int(entry[1]))
+		for augment_id: String in ["reactive", "volatile", "storm_crit", "shatter", "barrage", "split_rounds", "phase_shift", "siphon"]:
+			arena.build.add_augment(augment_id)
+		arena.autopilot = null
+		arena.add_xp(arena.xp_needed + 1.0)
+		await _wait(0.6)
+		hud._levelup.present(arena.current_offers, true)
+		await _wait(1.0)
+		await _shot("13_levelup_big_build")
+		if arena.state == Arena.State.CHOOSING:
+			arena.choose(0)
+		await _wait(0.3)
+		hud.open_pause()
+		await _wait(0.8)
+		await _shot("15_pause_big_build")
+		hud.handle_back()
+		await _wait(0.4)
+		arena.autopilot = bot
+
 	await _advance(arena, 250.0)
 	await _shot("16_run_late")
 

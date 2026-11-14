@@ -41,7 +41,10 @@ func _build(into: VBoxContainer) -> void:
 		var names: PackedStringArray = []
 		for synergy_id in _arena.build.synergies:
 			names.append(GameData.text(GameData.dict(_arena.data.synergies(), synergy_id), "name", synergy_id))
-		_main.add_child(UiKit.caption("SYNERGY  " + ", ".join(names), UiTheme.TINY, Palette.GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+		var synergy_line := UiKit.caption("SYNERGY  " + ", ".join(names), UiTheme.TINY, Palette.GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+		# Several synergies wrap rather than widen (and shift) the pause screen.
+		synergy_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_main.add_child(synergy_line)
 	_main.add_child(UiKit.divider())
 
 	# The same legend as the first-run hint, always one pause away.
