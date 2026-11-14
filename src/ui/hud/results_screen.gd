@@ -38,6 +38,9 @@ var _xp_note: Label
 var _next_note: Label
 var _stat_values: Array[Label] = []
 var _actions: VBoxContainer
+## Empty space at the end of the cards, grown when the buttons appear so the
+## last card can be scrolled up clear of them.
+var _scroll_pad: Control
 var _double: NeonButton
 var _skip_hint: Label
 var _tweens: Array[Tween] = []
@@ -100,22 +103,37 @@ func _ready() -> void:
 		best.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		column.add_child(best)
 
-	# The cards scroll if a small screen cannot fit them, so the buttons below
-	# are always on screen whatever the run produced.
+	# The cards take all the room down to the bottom of the screen while the
+	# rewards count up, and scroll if a small screen cannot fit them. The
+	# buttons are not part of this column: they float over the bottom of it
+	# once the count is done (see _finish), so they never take room from the
+	# rewards. (They used to sit below the cards from the start, invisible,
+	# which cut the cards short behind an empty dark band.)
 	var cards := UiKit.vbox(12)
-	cards.alignment = BoxContainer.ALIGNMENT_CENTER
+	# Pinned to the top, so the room added under them for the buttons does not
+	# make them jump when the buttons appear.
+	cards.alignment = BoxContainer.ALIGNMENT_BEGIN
 	cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	cards.add_child(_stats_card())
 	cards.add_child(_rewards_card())
 	var extras := _extras_card()
 	if extras != null:
 		cards.add_child(extras)
+	_scroll_pad = UiKit.gap(0)
+	cards.add_child(_scroll_pad)
 	var scroller := UiKit.scroll(cards)
 	scroller.mouse_filter = Control.MOUSE_FILTER_PASS
 	column.add_child(scroller)
 
-	_actions = UiKit.vbox(10)
-	_double = NeonButton.make("DOUBLE CREDITS", NeonButton.Kind.SECONDARY, Palette.AMBER, "ad", 76.0)
+	# Floating glass buttons, docked to the bottom of the safe area over the
+	# cards, with no panel behind them.
+	var dock := UiKit.vbox(0)
+	dock.alignment = BoxContainer.ALIGNMENT_END
+	dock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	safe.add_child(dock)
+	_actions = UiKit.vbox(12)
+	_actions.name = "Actions"
+	_double = NeonButton.make("DOUBLE CREDITS", NeonButton.Kind.GLASS, Palette.AMBER, "ad", 76.0)
 	# Shown whenever there is something to double. Until an ad has loaded it
 	# says so and waits (see _process): it used to be left out whenever no ad
 	# was ready at the moment this screen opened, which on a phone is often.
@@ -124,13 +142,20 @@ func _ready() -> void:
 	_sync_double()
 	_double.pressed.connect(_on_double)
 	_actions.add_child(_double)
-	var again := NeonButton.make("PLAY AGAIN", NeonButton.Kind.PRIMARY, Palette.CYAN, "play", 96.0, UiTheme.HEADING)
+	var again := NeonButton.make("PLAY AGAIN", NeonButton.Kind.GLASS, Palette.CYAN, "play", 96.0, UiTheme.HEADING)
+	again.glass_tint = 0.3
+	again.set_accent(Palette.CYAN)
 	again.pressed.connect(func() -> void: _leave(play_again_pressed))
 	_actions.add_child(again)
-	var home := NeonButton.make("HOME", NeonButton.Kind.GHOST, Palette.MUTED, "home", 64.0, UiTheme.SMALL)
+	var home := NeonButton.make("HOME", NeonButton.Kind.GLASS, Palette.MUTED, "home", 64.0, UiTheme.SMALL)
+	home.glass_tint = 0.08
+	home.set_accent(Palette.MUTED)
 	home.pressed.connect(func() -> void: _leave(home_pressed))
 	_actions.add_child(home)
-	column.add_child(_actions)
+	dock.add_child(_actions)
+	# Hidden, not just transparent: invisible buttons would still catch the
+	# touches meant for the cards under them.
+	_actions.visible = false
 	_actions.modulate.a = 0.0
 	_set_actions_enabled(false)
 
@@ -517,8 +542,15 @@ func _finish() -> void:
 		return
 	_done = true
 	_skip_hint.visible = false
+	_actions.visible = true
 	_set_actions_enabled(true)
-	create_tween().tween_property(_actions, "modulate:a", 1.0, 0.2)
+	# That switched the double button on as well: it must still wait for its ad.
+	_double_synced = false
+	_sync_double()
+	# Room under the last card so it can be scrolled up clear of the buttons.
+	_scroll_pad.custom_minimum_size.y = _actions.get_combined_minimum_size().y + 12.0
+	var fade := create_tween()
+	fade.tween_property(_actions, "modulate:a", 1.0, 0.8).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 
 func _set_actions_enabled(enabled: bool) -> void:

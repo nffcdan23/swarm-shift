@@ -4,7 +4,10 @@ extends Button
 ## squash-and-spring press animation, click sound, a light haptic tick, and an
 ## optional vector icon beside the label.
 
-enum Kind { PRIMARY, SECONDARY, GHOST, DANGER }
+enum Kind { PRIMARY, SECONDARY, GHOST, DANGER, GLASS }
+
+const GLASS_SHADER := preload("res://assets/shaders/glass.gdshader")
+const RADIUS := 16
 
 ## Set false for buttons that play their own sound (purchase, claim).
 var click_sound := "ui_click"
@@ -16,6 +19,8 @@ var min_width := 0.0:
 			_fit()
 ## Room kept either side of the label. Dense rows of buttons lower it.
 var side_padding := 48.0
+## GLASS only: how strongly the accent tints the frosted glass (0..1).
+var glass_tint := 0.16
 
 var _kind := Kind.SECONDARY
 var _accent := Palette.CYAN
@@ -23,6 +28,8 @@ var _row: HBoxContainer
 var _glyph: IconGlyph
 var _label: Label
 var _tween: Tween
+## GLASS only: the blurred view of what is behind the button.
+var _backdrop: ColorRect
 
 
 static func make(text_value: String, kind: Kind = Kind.SECONDARY, accent: Color = Palette.CYAN, icon_id: String = "",
@@ -56,6 +63,19 @@ func configure(text_value: String, kind: Kind, accent: Color, icon_id: String, f
 		button_up.connect(_on_up)
 		pressed.connect(_on_pressed)
 		resized.connect(_on_resized)
+	if kind == Kind.GLASS and _backdrop == null:
+		_backdrop = ColorRect.new()
+		_backdrop.name = "GlassBackdrop"
+		_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		# Drawn before the button's own fill and border, which sit on top of it.
+		_backdrop.show_behind_parent = true
+		var mat := ShaderMaterial.new()
+		mat.shader = GLASS_SHADER
+		mat.set_shader_parameter("radius", float(RADIUS))
+		_backdrop.material = mat
+		add_child(_backdrop)
+		move_child(_backdrop, 0)
 	_label.add_theme_font_size_override("font_size", font_size)
 	_glyph.custom_minimum_size = Vector2(float(font_size) * 1.25, float(font_size) * 1.25)
 	set_label(text_value)
@@ -106,6 +126,10 @@ func _restyle() -> void:
 			fill = Color(0, 0, 0, 0)
 			border = Color(0, 0, 0, 0)
 			ink = _accent
+		Kind.GLASS:
+			fill = Palette.with_alpha(_accent, glass_tint)
+			border = Palette.with_alpha(_accent.lightened(0.2), 0.85)
+			ink = _accent.lightened(0.3)
 		Kind.DANGER:
 			fill = Palette.with_alpha(Palette.RED, 0.14)
 			border = Palette.RED
@@ -114,13 +138,17 @@ func _restyle() -> void:
 			fill = Palette.with_alpha(_accent, 0.1)
 			border = Palette.with_alpha(_accent, 0.75)
 			ink = _accent.lightened(0.25)
-	if disabled:
+	if disabled and _kind == Kind.GLASS:
+		fill = Color(0.07, 0.09, 0.13, 0.35)
+		border = Palette.with_alpha(Palette.DIM, 0.6)
+		ink = Palette.DIM.lightened(0.2)
+	elif disabled:
 		fill = Color(0.07, 0.09, 0.13, 0.75)
 		border = Palette.with_alpha(Palette.DIM, 0.5)
 		ink = Palette.DIM
-	var glow := 16.0 if _kind == Kind.PRIMARY and not disabled else 0.0
-	var normal := UiTheme.box(fill, border, 16, 2 if _kind != Kind.GHOST else 0, glow)
-	var down := UiTheme.box(fill.lightened(0.18) if _kind == Kind.PRIMARY else Palette.with_alpha(_accent, 0.28), border, 16, 2 if _kind != Kind.GHOST else 0, glow)
+	var glow := 16.0 if (_kind == Kind.PRIMARY or _kind == Kind.GLASS) and not disabled else 0.0
+	var normal := UiTheme.box(fill, border, RADIUS, 2 if _kind != Kind.GHOST else 0, glow)
+	var down := UiTheme.box(fill.lightened(0.18) if _kind == Kind.PRIMARY else Palette.with_alpha(_accent, 0.28), border, RADIUS, 2 if _kind != Kind.GHOST else 0, glow)
 	add_theme_stylebox_override("normal", normal)
 	add_theme_stylebox_override("hover", normal)
 	add_theme_stylebox_override("pressed", down)
@@ -132,6 +160,8 @@ func _restyle() -> void:
 
 func _on_resized() -> void:
 	pivot_offset = size * 0.5
+	if _backdrop != null:
+		(_backdrop.material as ShaderMaterial).set_shader_parameter("rect_size", size)
 
 
 func _notification(what: int) -> void:

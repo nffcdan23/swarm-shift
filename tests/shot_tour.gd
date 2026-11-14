@@ -195,9 +195,12 @@ func _run() -> void:
 		}
 		var screen := ResultsScreen.new(result, RunLedger.settle(App, result))
 		menu.add_child(screen)
-		await _wait(0.4)
+		# Part-way through the count: every card on screen, no buttons yet.
+		await _wait(2.6)
+		await _shot("06_retention_results_counting")
 		screen.skip()
-		await _wait(0.5)
+		# The buttons fade in over 0.8 s.
+		await _wait(1.1)
 		await _shot("06_retention_results_threat")
 		screen.queue_free()
 		await _wait(0.3)
@@ -210,7 +213,7 @@ func _run() -> void:
 		menu.add_child(screen)
 		await _wait(0.4)
 		screen.skip()
-		await _wait(0.5)
+		await _wait(1.1)
 		await _shot("06_retention_results_daily")
 		screen.queue_free()
 		await _wait(0.3)

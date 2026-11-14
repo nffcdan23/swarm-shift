@@ -668,7 +668,10 @@ func test_double_credits_waits_for_an_ad_instead_of_vanishing() -> void:
 	var screen := ResultsScreen.new(result, RunLedger.settle(app, result))
 	host.add_child(screen)
 	await _frames(3)
-	check(screen._double.visible, "the double button is there while the ad loads")
+	# The buttons appear once the rewards have counted up.
+	screen.skip()
+	await _frames(2)
+	check(screen._double.is_visible_in_tree(), "the double button is there while the ad loads")
 	check(screen._double.disabled, "but cannot be pressed yet")
 	check(_has_text(screen, "LOADING AD..."), "and says why")
 	slow.ready = true
@@ -1667,3 +1670,81 @@ func test_a_big_build_fits_a_short_phone_top_to_bottom() -> void:
 	host.remove_child(phone)
 	phone.free()
 	await _frames(1)
+
+
+func test_results_show_every_reward_then_float_glass_buttons_over_them() -> void:
+	fresh_profile()
+	app.save.section("sectors")["highest_cleared"] = 6
+	var phone := SubViewport.new()
+	phone.size = Vector2i(720, 1560)
+	host.add_child(phone)
+	# Like the screenshot that found this: a first clear of Sector 7 with a
+	# boss, a Player Level gained, missions done and weapon mastery.
+	var result := {
+		"run_id": "ui-results-glass", "mode": CampaignService.MODE_SECTOR, "tier": 7, "effective_tier": 7.0, "core": "vanguard",
+		"time": 317.0, "kills": 3468, "elites": 6, "bosses": 1, "level": 30, "level_ups": 29, "damage": 900000.0,
+		"credits_picked": 1530, "credit_gain": 1.0, "cleared": true, "died": false, "abandoned": false,
+		"synergies": [], "revives": 0, "weapons": {"pulse": 5, "scatter": 5}, "passives": {}, "augments": [],
+		"damage_by_source": {"pulse": 600000.0, "scatter": 300000.0}, "cycle": 0, "threat": 0,
+		"challenge_kind": "", "challenge_id": "", "boss_ids": [app.campaign.boss_for(7)],
+	}
+	var screen := ResultsScreen.new(result, RunLedger.settle(app, result))
+	phone.add_child(screen)
+	await _frames(4)
+	# While the rewards count up: no buttons, and the cards get the screen.
+	check(not screen._actions.visible, "no buttons while the rewards count up")
+	var scroller := screen.find_children("*", "ScrollList", true, false)[0] as ScrollList
+	var view := scroller.get_global_rect()
+	check(view.end.y >= 1560.0 - 140.0, "the cards reach down to the bottom of the screen (to %.0f of 1560)" % view.end.y)
+	var content := (scroller.get_child(0) as Control).get_combined_minimum_size().y
+	check(content <= view.size.y + 0.5, "every card fits without scrolling (%.0f of %.0f)" % [content, view.size.y])
+	var dark_band := false
+	for node in screen.find_children("*", "Control", true, false):
+		var control := node as Control
+		if control.is_visible_in_tree() and control.get_global_rect().position.y > view.end.y - 1.0 and control is PanelContainer:
+			dark_band = true
+	check(not dark_band, "nothing is drawn below the cards")
+
+	var first_card_top: float = ((scroller.get_child(0) as Control).get_child(0) as Control).get_global_rect().position.y
+	screen.skip()
+	await host.get_tree().create_timer(0.2).timeout
+	check(screen._actions.visible, "once the count is done the buttons appear")
+	var moved: float = ((scroller.get_child(0) as Control).get_child(0) as Control).get_global_rect().position.y - first_card_top
+	check(absf(moved) < 1.0, "and the cards stay where they were (moved %.0f)" % moved)
+	check(screen._actions.modulate.a > 0.0 and screen._actions.modulate.a < 0.9, "fading in slowly (%.2f after 0.2 s)" % screen._actions.modulate.a)
+	await host.get_tree().create_timer(0.9).timeout
+	check(screen._actions.modulate.a >= 0.99, "and fully there after the fade")
+	var buttons: Array[NeonButton] = []
+	for child in screen._actions.get_children():
+		if child is NeonButton and (child as NeonButton).visible:
+			buttons.append(child as NeonButton)
+	check(buttons.size() >= 2, "PLAY AGAIN and HOME at least")
+	for button in buttons:
+		check(button._kind == NeonButton.Kind.GLASS, "%s is a glass button" % button._label.text)
+		check(button.get_node_or_null("GlassBackdrop") != null, "%s frosts what is behind it" % button._label.text)
+		var rect := button.get_global_rect()
+		check(rect.position.x >= -0.5 and rect.end.x <= 720.5 and rect.end.y <= 1560.5, "%s is on screen" % button._label.text)
+	# No box behind them: only the buttons themselves, floating over the cards.
+	var boxes := 0
+	var parent := screen._actions.get_parent()
+	while parent != null and parent != screen:
+		if parent is PanelContainer or parent is ColorRect:
+			boxes += 1
+		parent = parent.get_parent()
+	check_eq(boxes, 0, "no panel behind the buttons")
+	check(screen._actions.get_global_rect().position.y < view.end.y, "they float over the cards rather than below them")
+	# The last card can still be scrolled up clear of them.
+	await _frames(2)
+	check(screen._scroll_pad.custom_minimum_size.y >= screen._actions.size.y, "room is added under the cards for the buttons")
+	scroller.scroll_vertical = int(scroller.get_v_scroll_bar().max_value)
+	await _frames(3)
+	var cards := scroller.get_child(0) as Control
+	var last_card: Control = null
+	for child in cards.get_children():
+		if child is PanelContainer and (child as Control).visible:
+			last_card = child
+	var card_bottom := last_card.get_global_rect().end.y
+	var buttons_top := screen._actions.get_global_rect().position.y
+	check(card_bottom <= buttons_top + 1.0, "scrolled to the end, the last card sits clear above the buttons (%.0f, buttons from %.0f)" % [card_bottom, buttons_top])
+	host.remove_child(phone)
+	phone.free()
